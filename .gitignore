@@ -1,0 +1,5 @@
+
+# Local model weights (huge, do not commit)
+models/
+.venv
+__pycache__

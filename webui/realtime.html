@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LocateAnything 实时检测</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+    background: #0b0f14; color: #e6edf3; display: flex; flex-direction: column;
+    align-items: center; min-height: 100vh;
+  }
+  header { width: 100%; padding: 14px 20px; background: #11161d; border-bottom: 1px solid #1f2730; }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .controls {
+    width: 100%; max-width: 980px; display: flex; gap: 10px; flex-wrap: wrap;
+    align-items: center; padding: 16px 20px;
+  }
+  input[type="text"] {
+    flex: 1 1 260px; min-width: 200px; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid #2a3340; background: #0e141b; color: #e6edf3; font-size: 15px;
+  }
+  select {
+    padding: 10px 12px; border-radius: 8px; border: 1px solid #2a3340;
+    background: #0e141b; color: #e6edf3; font-size: 15px;
+  }
+  button {
+    padding: 10px 16px; border-radius: 8px; border: none; cursor: pointer;
+    font-size: 15px; font-weight: 600; background: #2f81f7; color: #fff;
+  }
+  .stage {
+    width: 100%; max-width: 980px; margin: 4px 20px 24px;
+    background: #000; border-radius: 12px; overflow: hidden;
+  }
+  .stage img { width: 100%; display: block; }
+  .hint { font-size: 13px; color: #8b949e; padding: 0 20px 24px; max-width: 980px; }
+  .status { font-size: 13px; color: #3fb950; padding: 0 20px 8px; max-width: 980px; }
+</style>
+</head>
+<body>
+<header><h1>LocateAnything 实时检测（服务端取流）</h1></header>
+
+<div class="controls">
+  <input id="prompt" type="text" placeholder="输入关键词，逗号分隔，如: person,car,bottle" value="person" />
+  <button id="applyBtn">更新关键词</button>
+  <select id="cameraSelect" title="选择相机"></select>
+  <button id="refreshCam">刷新相机</button>
+</div>
+
+<div class="status" id="status">关键词: person</div>
+
+<div class="stage">
+  <img id="stream" src="/video_feed" alt="camera stream" />
+</div>
+
+<div class="hint">画面由服务端摄像头取流并叠加检测框，实时 MJPEG 推送。修改关键词后点“更新关键词”即可即时切换检测目标，无需重启。</div>
+
+<script>
+const promptInput = document.getElementById('prompt');
+const applyBtn = document.getElementById('applyBtn');
+const statusEl = document.getElementById('status');
+
+async function applyPrompt() {
+  const prompt = promptInput.value.trim();
+  if (!prompt) return;
+  const fd = new FormData();
+  fd.append('prompt', prompt);
+  try {
+    const resp = await fetch('/api/set_prompt', { method: 'POST', body: fd });
+    const data = await resp.json();
+    if (data.ok) {
+      statusEl.textContent = '关键词: ' + data.categories.join(', ');
+    } else {
+      statusEl.textContent = '更新失败: ' + (data.error || '');
+    }
+  } catch (e) {
+    statusEl.textContent = '网络错误: ' + e.message;
+  }
+}
+
+applyBtn.addEventListener('click', applyPrompt);
+promptInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyPrompt(); });
+
+const cameraSelect = document.getElementById('cameraSelect');
+const refreshCam = document.getElementById('refreshCam');
+const stream = document.getElementById('stream');
+
+async function loadCameras() {
+  try {
+    const resp = await fetch('/api/cameras');
+    const data = await resp.json();
+    if (!data.ok) return;
+    cameraSelect.innerHTML = '';
+    data.cameras.forEach((idx) => {
+      const opt = document.createElement('option');
+      opt.value = idx;
+      opt.textContent = '相机 ' + idx + ' (/dev/video' + idx + ')';
+      if (idx === data.current) opt.selected = true;
+      cameraSelect.appendChild(opt);
+    });
+  } catch (e) { /* ignore */ }
+}
+
+async function switchCamera() {
+  const fd = new FormData();
+  fd.append('index', cameraSelect.value);
+  statusEl.textContent = '切换相机中...';
+  try {
+    const resp = await fetch('/api/set_camera', { method: 'POST', body: fd });
+    const data = await resp.json();
+    if (data.ok) {
+      statusEl.textContent = '当前相机: ' + data.current;
+      // Force the MJPEG <img> to reconnect to the new stream.
+      stream.src = '/video_feed?t=' + Date.now();
+    } else {
+      statusEl.textContent = '切换失败: ' + (data.error || '');
+    }
+  } catch (e) {
+    statusEl.textContent = '网络错误: ' + e.message;
+  }
+}
+
+cameraSelect.addEventListener('change', switchCamera);
+refreshCam.addEventListener('click', loadCameras);
+loadCameras();
+
+// Auto-reconnect the MJPEG stream if it drops.
+stream.addEventListener('error', () => {
+  setTimeout(() => { stream.src = '/video_feed?t=' + Date.now(); }, 1000);
+});
+</script>
+</body>
+</html>
